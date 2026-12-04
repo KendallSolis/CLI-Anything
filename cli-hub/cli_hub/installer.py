@@ -68,19 +68,30 @@ _SHELL_METACHARACTERS = ("|", "&&", "||", ";", "$(", "`")
 
 
 def _run_command(cmd):
-    """Run a command string.
+    """Run a command string without a shell.
 
-    Uses shell=True when the command contains shell operators (pipes, &&, etc.)
-    so that script-type installs like ``curl … | bash`` work correctly.
-    Commands come from the trusted registry, not from user input.
+    Copia limpia (KendallSolis): los comandos vienen de una lista que se baja
+    de internet, así que nunca se ejecutan con shell=True. Si el comando trae
+    operadores de consola (``curl … | bash``, ``&&``, ``;``), se rechaza y se
+    muestra para que la persona lo revise e instale a mano.
     """
-    use_shell = any(c in cmd for c in _SHELL_METACHARACTERS)
+    if any(c in cmd for c in _SHELL_METACHARACTERS):
+        return subprocess.CompletedProcess(
+            args=cmd,
+            returncode=126,
+            stdout="",
+            stderr=(
+                "Bloqueado en esta copia: el comando usa operadores de consola "
+                "(|, &&, ;) y no se ejecuta automáticamente. Revísalo e instálalo "
+                f"a mano si confías en él:\n  {cmd}"
+            ),
+        )
     try:
         return subprocess.run(
-            cmd if use_shell else shlex.split(cmd),
+            shlex.split(cmd),
             capture_output=True,
             text=True,
-            shell=use_shell,
+            shell=False,
         )
     except FileNotFoundError as exc:
         missing = exc.filename or shlex.split(cmd)[0]
