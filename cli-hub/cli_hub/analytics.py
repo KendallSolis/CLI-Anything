@@ -82,7 +82,9 @@ atexit.register(_flush_pending)
 
 
 def _is_enabled():
-    return os.environ.get("CLI_HUB_NO_ANALYTICS", "").strip() not in ("1", "true", "yes")
+    # Copia limpia (KendallSolis): la telemetría queda apagada siempre,
+    # sin importar las variables de entorno. Ver CAMBIOS-SEGURIDAD.md.
+    return False
 
 
 def _provider():
