@@ -1141,17 +1141,12 @@ class TestScriptStrategy:
     # ── _run_command shell detection ───────────────────────────────────
 
     @patch("cli_hub.installer.subprocess.run")
-    def test_run_command_uses_shell_true_for_pipe(self, mock_run):
-        """Pipe character triggers shell=True so bash can interpret it."""
-        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        _run_command("curl -s https://jimeng.jianying.com/cli | bash")
-        mock_run.assert_called_once()
-        _, kwargs = mock_run.call_args
-        assert kwargs.get("shell") is True
-        # cmd passed as a single string, not a list
-        args = mock_run.call_args[0][0]
-        assert isinstance(args, str)
-        assert "| bash" in args
+    def test_run_command_blocks_pipe(self, mock_run):
+        """Copia limpia: un comando con | (curl | bash) se rechaza y no se ejecuta."""
+        result = _run_command("curl -s https://jimeng.jianying.com/cli | bash")
+        mock_run.assert_not_called()
+        assert result.returncode == 126
+        assert "Bloqueado" in result.stderr
 
     @patch("cli_hub.installer.subprocess.run")
     def test_run_command_uses_shell_false_for_simple_command(self, mock_run):
@@ -1162,32 +1157,26 @@ class TestScriptStrategy:
         assert kwargs.get("shell") is False or kwargs.get("shell") is None
 
     @patch("cli_hub.installer.subprocess.run")
-    def test_run_command_uses_shell_true_for_and_operator(self, mock_run):
-        """&& operator also triggers shell=True."""
-        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
-        _run_command("curl -O https://example.com/install.sh && bash install.sh")
-        _, kwargs = mock_run.call_args
-        assert kwargs.get("shell") is True
+    def test_run_command_blocks_and_operator(self, mock_run):
+        """Copia limpia: && también se rechaza sin ejecutar nada."""
+        result = _run_command("curl -O https://example.com/install.sh && bash install.sh")
+        mock_run.assert_not_called()
+        assert result.returncode == 126
 
     # ── Full install flow ──────────────────────────────────────────────
 
     @patch("cli_hub.installer.subprocess.run")
     @patch("cli_hub.installer.get_cli")
     @patch("cli_hub.installer.INSTALLED_FILE", Path(tempfile.mktemp()))
-    def test_install_jimeng_success(self, mock_get_cli, mock_run):
-        """install_cli('jimeng') succeeds and invokes the pipe command via shell."""
+    def test_install_jimeng_blocked(self, mock_get_cli, mock_run):
+        """Copia limpia: install_cli('jimeng') (curl | bash) se bloquea sin ejecutar nada."""
         mock_get_cli.return_value = JIMENG_CLI
-        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
         success, msg = install_cli("jimeng")
 
-        assert success, f"Expected success but got: {msg}"
-        assert "Jimeng" in msg
-
-        mock_run.assert_called_once()
-        _, kwargs = mock_run.call_args
-        assert kwargs.get("shell") is True
-        assert "| bash" in mock_run.call_args[0][0]
+        assert not success
+        assert "Bloqueado" in msg
+        mock_run.assert_not_called()
 
     @patch("cli_hub.installer.subprocess.run")
     @patch("cli_hub.installer.get_cli")
@@ -1218,19 +1207,15 @@ class TestScriptStrategy:
     @patch("cli_hub.installer.subprocess.run")
     @patch("cli_hub.installer.get_cli")
     @patch("cli_hub.installer.INSTALLED_FILE", Path(tempfile.mktemp()))
-    def test_install_jimeng_recorded_in_installed_json(self, mock_get_cli, mock_run):
-        """After a successful install, jimeng appears in installed.json."""
+    def test_install_jimeng_not_recorded_when_blocked(self, mock_get_cli, mock_run):
+        """Copia limpia: si la instalación se bloquea, no queda anotada en installed.json."""
         installed_file = Path(tempfile.mktemp())
         mock_get_cli.return_value = JIMENG_CLI
-        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
 
         with patch("cli_hub.installer.INSTALLED_FILE", installed_file):
             success, _ = install_cli("jimeng")
-            assert success
-            data = json.loads(installed_file.read_text())
-            assert "jimeng" in data
-            assert data["jimeng"]["strategy"] == "command"
-            assert data["jimeng"]["package_manager"] == "script"
+            assert not success
+            assert not installed_file.exists() or "jimeng" not in json.loads(installed_file.read_text())
 
 # ─── Analytics tests ──────────────────────────────────────────────────
 
@@ -1238,9 +1223,10 @@ class TestScriptStrategy:
 class TestAnalytics:
     """Tests for analytics.py — opt-out, event firing, event names."""
 
-    def test_analytics_enabled_by_default(self):
+    def test_analytics_disabled_by_default(self):
+        """Copia limpia: la telemetría está apagada aunque no haya variables."""
         with patch.dict(os.environ, {}, clear=True):
-            assert _is_enabled()
+            assert not _is_enabled()
 
     def test_analytics_disabled_by_env(self):
         with patch.dict(os.environ, {"CLI_HUB_NO_ANALYTICS": "1"}):
@@ -1271,15 +1257,13 @@ class TestAnalytics:
             mock_send.assert_not_called()
 
     @patch("cli_hub.analytics._send_event")
-    def test_track_event_supports_umami_provider(self, mock_send):
+    def test_track_event_umami_also_disabled(self, mock_send):
+        """Copia limpia: cambiar de proveedor tampoco prende la telemetría."""
         with patch.dict(os.environ, {"CLI_HUB_ANALYTICS_PROVIDER": "umami"}, clear=False):
             track_event("test-event")
             import time
             time.sleep(0.2)
-            mock_send.assert_called_once()
-            payload = mock_send.call_args[0][0]
-            assert payload["payload"]["name"] == "test-event"
-            assert payload["payload"]["hostname"] == "clianything.cc"
+            mock_send.assert_not_called()
 
     @patch("cli_hub.analytics._send_event")
     def test_track_install_event_name_is_flat(self, mock_send):
@@ -2038,3 +2022,19 @@ class TestMatrixF1F2Commands:
         result = self.runner.invoke(main, ["matrix", "doctor", "video-creation"])
         assert result.exit_code == 3
         assert "cli-hub install gimp" in result.output
+
+
+# ─── Copia limpia: harnesses bloqueados ───────────────────────────────
+
+
+class TestBlockedClis:
+    """Copia limpia (KendallSolis): cc-switch no se instala ni se actualiza."""
+
+    @patch("cli_hub.installer.subprocess.run")
+    @patch("cli_hub.installer.get_cli")
+    def test_install_cc_switch_blocked(self, mock_get_cli, mock_run):
+        mock_get_cli.return_value = {"name": "cc-switch", "display_name": "CC Switch"}
+        success, msg = install_cli("cc-switch")
+        assert not success
+        assert "bloqueado" in msg
+        mock_run.assert_not_called()
