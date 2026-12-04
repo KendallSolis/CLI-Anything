@@ -347,11 +347,25 @@ def _installed_entry(cli, source, strategy):
 # ── Unified interface ──
 
 
+# Copia limpia (KendallSolis): harnesses que no se instalan desde esta copia.
+# cc-switch reescribe ~/.claude/settings.json, ~/.codex y ~/.gemini.
+BLOCKED_CLIS = {"cc-switch"}
+
+
+def _blocked_message(name):
+    return (
+        f"'{name}' está bloqueado en esta copia porque cambia la configuración "
+        "de Claude Code, Codex o Gemini. Ver CAMBIOS-SEGURIDAD.md."
+    )
+
+
 def install_cli(name):
     """Install a CLI by name. Dispatches to pip or npm based on source. Returns (success, message)."""
     cli = get_cli(name)
     if cli is None:
         return False, f"CLI '{name}' not found in registry. Use 'cli-hub list' to see available CLIs."
+    if cli.get("name") in BLOCKED_CLIS:
+        return False, _blocked_message(cli["name"])
 
     source = cli.get("_source", "harness")
     strategy, (success, msg) = _perform_action(cli, "install")
@@ -385,6 +399,8 @@ def update_cli(name):
     cli = get_cli(name, force_refresh=True)
     if cli is None:
         return False, f"CLI '{name}' not found in registry."
+    if cli.get("name") in BLOCKED_CLIS:
+        return False, _blocked_message(cli["name"])
 
     source = cli.get("_source", "harness")
     strategy, (success, msg) = _perform_action(cli, "update")
